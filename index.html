@@ -1,0 +1,1271 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ninjago : Défense de la Tour</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Russo+One&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; }
+  body {
+    background: radial-gradient(ellipse at center, #14142e 0%, #05050f 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh; font-family: 'Russo One', sans-serif; color: #fff; overflow: hidden;
+  }
+  h1 {
+    font-size: 28px; letter-spacing: 4px; margin-bottom: 10px;
+    background: linear-gradient(#ffd54a, #ff6a00);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 12px rgba(255,120,0,.6));
+  }
+  #wrap { position: relative; line-height: 0; }
+  canvas {
+    display: block;
+    width: min(96vw, calc(94svh * 16 / 9));
+    aspect-ratio: 16 / 9; height: auto;
+    border-radius: 12px;
+    box-shadow: 0 0 60px rgba(80,40,160,.45), 0 0 8px rgba(255,180,0,.3);
+    touch-action: none;
+  }
+  /* 📱 Mode portrait téléphone : le jeu tourne en paysage plein écran */
+  #wrap.rotate {
+    position: fixed; top: 50%; left: 50%;
+    width: 100svh; height: 100vw;
+    transform: translate(-50%,-50%) rotate(90deg);
+  }
+  #wrap.rotate canvas { width: 100%; height: 100%; border-radius: 0; }
+
+  /* 🎮 Contrôles tactiles */
+  #controls { display: none; }
+  body.touch #controls {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    position: absolute; inset: 0; padding: 0 3% 4%; pointer-events: none; z-index: 5;
+  }
+  .cluster { display: flex; gap: 10px; pointer-events: auto; }
+  .tc {
+    width: 62px; height: 62px; border-radius: 50%;
+    background: rgba(20,20,50,.55); border: 2px solid rgba(255,213,74,.5);
+    color: #ffd54a; font-size: 24px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Russo One', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tc.small { width: 52px; height: 52px; font-size: 11px; }
+  .tc.pressed { background: rgba(255,213,74,.45); color: #1a1200; }
+  #aide { margin-top: 10px; font-size: 13px; color: #8888aa; letter-spacing: 1px; text-align: center; }
+  body.touch #aide { display: none; }
+  kbd { background:#222244; border:1px solid #555588; border-radius:4px; padding:2px 7px; color:#ffcf60; }
+</style>
+</head>
+<body>
+<h1>NINJAGO — DÉFENSE DE LA TOUR</h1>
+<div id="wrap">
+  <canvas id="c" width="960" height="540"></canvas>
+  <div id="controls">
+    <div class="cluster">
+      <div class="tc" data-k="ArrowLeft">◀</div>
+      <div class="tc" data-k="ArrowRight">▶</div>
+      <div class="tc small" data-k="ArrowDown">▼</div>
+    </div>
+    <div class="cluster">
+      <div class="tc small" data-k="KeyS">🌀</div>
+      <div class="tc small" data-k="KeyK">✦</div>
+      <div class="tc" data-k="Space">⤒</div>
+    </div>
+  </div>
+</div>
+<div id="aide">
+  <kbd>←</kbd><kbd>→</kbd> bouger &nbsp; <kbd>ESPACE</kbd> sauter &nbsp; <kbd>↓</kbd> descendre &nbsp;
+  <kbd>K</kbd> shuriken &nbsp; <kbd>S</kbd> 🌀 SPINJITZU
+</div>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 960, H = 540, SOL = 455;
+const LIMITE_GAUCHE = 80, LIMITE_DROITE = W/2 - 15;
+const PLAT = { x: 235, w: 310, y: SOL - 110 };
+const INTERVALLE_COLOSSE = 960;
+const CHIMAX = 100;
+const rnd = (a,b) => a + Math.random()*(b-a);
+
+const ninjas = [
+  { nom:'KAI',  corps:'#d42a2a', sombre:'#8f1717', echarpe:'#ff4b2e', aura:'#ff7b3a' },
+  { nom:'JAY',  corps:'#2a6ee0', sombre:'#173f8f', echarpe:'#4bc3ff', aura:'#4bb8ff' },
+  { nom:'COLE', corps:'#4a4a52', sombre:'#26262c', echarpe:'#c9a24b', aura:'#b0b0b8' },
+  { nom:'ZANE', corps:'#e8e8f0', sombre:'#9aa0b4', echarpe:'#a0f0ff', aura:'#aef4ff' },
+];
+const LLOYD = { nom:'LLOYD', corps:'#e8b83a', sombre:'#9a7820', echarpe:'#fff0a0', aura:'#ffe28a' };
+let idxNinja = 0;
+
+// ---------- Décors ----------
+const etoiles = Array.from({length:110}, () => ({ x:Math.random()*W, y:Math.random()*320, r:Math.random()*1.4+.3, p:Math.random()*6.28 }));
+function makeSkyline(hMin, hMax, lum) {
+  const b = []; let x = -20;
+  while (x < W+40) {
+    const w = rnd(45,110), h = rnd(hMin,hMax);
+    const fen = [];
+    for (let fy = SOL-h+14; fy < SOL-18; fy += 16)
+      for (let fx = x+8; fx < x+w-10; fx += 14)
+        if (Math.random() < lum) fen.push({x:fx, y:fy, on:Math.random()<.7, p:Math.random()*100});
+    b.push({x,w,h,fen}); x += w + rnd(4,26);
+  }
+  return b;
+}
+const villeLoin = makeSkyline(90, 200, .25);
+const villePres = makeSkyline(50, 130, .5);
+const brumes = Array.from({length:7}, (_,i) => ({ x:Math.random()*W, y:SOL-30-i*8, r:rnd(90,200), v:rnd(.1,.35)*(i%2?1:-1) }));
+const braises = [];
+
+let ninja, tour, projectiles, enemies, particules, popups, score, vague, gameover,
+    spinCooldown, spinActif, tirsCooldown, shake, degatFlash, tps, vagueAnnonce, raisonDefaite,
+    dernierColosse, chi, niveau, victoire, chiAnnonce, lloyd, ennemisElite, elitesEnAttente,
+    boss, bolts, dragon;
+
+function reset() {
+  ninja = { x:200, y:SOL, vx:0, vy:0, pv:5, invinc:0, face:1, course:0, surPlat:false, descend:0 };
+  tour = { pv:10, max:10, flash:0 };
+  projectiles = []; enemies = []; particules = []; popups = []; bolts = [];
+  score = 0; vague = 0; gameover = false; raisonDefaite = ''; victoire = false;
+  spinCooldown = 0; spinActif = 0; tirsCooldown = 0; shake = 0; degatFlash = 0; tps = 0;
+  vagueAnnonce = 0; dernierColosse = -99999;
+  chi = 0; niveau = 1; chiAnnonce = false;
+  lloyd = false; ennemisElite = 0; elitesEnAttente = 0;
+  boss = null; dragon = { actif:false, t:0, timer:0, timerMax:1, x:0, y:0, face:1, tirCd:0 };
+  setTimeout(spawnVague, 600);
+}
+
+function niveauSuivant() {
+  niveau++;
+  enemies = []; projectiles = []; bolts = [];
+  chi = 0; chiAnnonce = false;
+  lloyd = false; ennemisElite = 0; elitesEnAttente = 0;
+  dragon.actif = false; boss = null;
+  tour.pv = Math.min(tour.max, tour.pv + 3);
+  ninja.pv = Math.min(5, ninja.pv + 1);
+  spinCooldown = 0; vague = 0; dernierColosse = -99999;
+  victoire = false;
+  popup(W/2, 200, `NIVEAU ${niveau}`, '#ffd54a');
+  setTimeout(spawnVague, 1200);
+}
+
+// ⚡ Transformation en Lloyd
+function transformerLloyd() {
+  lloyd = true;
+  chi = 0; chiAnnonce = false;
+  ninja.pv = Math.min(5, ninja.pv + 2);
+  spinCooldown = Math.min(spinCooldown, 60);
+  shake = 14;
+  explosion(ninja.x, ninja.y - 40, '#ffe28a', 45, 7);
+  popup(ninja.x, ninja.y - 110, '⚡ LLOYD, MAÎTRE D\'OR ! ⚡', '#ffd54a');
+  ennemisElite = 4 + niveau * 2;
+  elitesEnAttente = ennemisElite;
+  for (let i = 0; i < ennemisElite; i++) {
+    setTimeout(() => {
+      if (gameover) return;
+      elitesEnAttente--;
+      spawnElite();
+    }, 900 + i * 1100);
+  }
+}
+function spawnElite() {
+  const r = Math.random();
+  const type = r < .25 ? 'colosse' : (r < .6 ? 'squelette' : 'serpentin');
+  const hp = type === 'colosse' ? 5 : 3;
+  enemies.push({
+    x: W + (type === 'colosse' ? 80 : 50), y: SOL,
+    vx: type === 'colosse' ? -rnd(.6, .85 + niveau*.05) : -rnd(1.6, 2.1 + niveau*.15),
+    type, hp, hpMax: hp, elite: true, ph: Math.random()*6.28,
+  });
+  particileOrage(W - 20, SOL - 60);
+}
+
+// 💀 L'OVERLORD
+function spawnBoss() {
+  vagueAnnonce = 130;
+  const hp = 25 + niveau * 12;
+  boss = { x: W + 140, y: SOL - 260, hp, hpMax: hp, mort:false, flash:0, tirCd:140, invocCd:300, t:0 };
+  popup(W/2, 160, '💀 L\'OVERLORD APPAÎT ! 💀', '#7dff7d');
+}
+function majBoss() {
+  if (!boss || boss.mort) return;
+  boss.t++;
+  if (boss.flash > 0) boss.flash--;
+  const tx = W*.68 + Math.sin(boss.t*.02)*70;
+  const ty = SOL - 260 + Math.sin(boss.t*.033)*35;
+  boss.x += (tx - boss.x)*.04;
+  boss.y += (ty - boss.y)*.04;
+  if (boss.t < 100) return;
+  if (--boss.tirCd <= 0) {
+    boss.tirCd = Math.max(45, 95 - niveau*8);
+    const dx = ninja.x - boss.x, dy = (ninja.y - 35) - boss.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    bolts.push({ x:boss.x, y:boss.y, vx:dx/dist*5.5, vy:dy/dist*5.5 });
+    explosion(boss.x, boss.y, '#7dff7d', 5, 2);
+  }
+  if (--boss.invocCd <= 0) {
+    boss.invocCd = Math.max(220, 380 - niveau*20);
+    for (let i = 0; i < 2; i++) {
+      enemies.push({ x:W + 50 + i*45, y:SOL, vx:-rnd(1.4, 1.9 + niveau*.1), type:'squelette',
+        hp:1, hpMax:1, elite:false, ph:Math.random()*6.28 });
+    }
+    popup(boss.x, boss.y - 90, 'REJOIGNEZ-MOI !', '#7dff7d');
+  }
+}
+function vaincreBoss() {
+  boss.mort = true;
+  score += 1000 + niveau * 200;
+  bolts = [];
+  explosion(boss.x, boss.y, '#7dff7d', 50, 7);
+  explosion(boss.x, boss.y, '#ffd54a', 35, 6);
+  popup(boss.x, boss.y, `+${1000 + niveau*200}`, '#ffd54a');
+  shake = 20;
+  setTimeout(startDragon, 1300);
+}
+
+// 🐉 DRAGON D'OR À QUATRE TÊTES
+function startDragon() {
+  if (gameover) return;
+  bolts = []; projectiles = [];
+  dragon = { actif:true, t:0, timer:15*60, timerMax:15*60, x:W*.35, y:SOL-160, face:1, tirCd:0 };
+  ninja.pv = Math.min(5, ninja.pv + 2);
+  popup(W/2, 160, '🐉 DRAGON D\'OR À QUATRE TÊTES ! 🐉', '#ffd54a');
+  explosion(dragon.x, dragon.y, '#ffe28a', 60, 8);
+  shake = 18;
+
+  const nb = 6 + niveau * 2;
+  for (let i = 0; i < nb; i++) {
+    setTimeout(() => {
+      if (!dragon.actif || gameover) return;
+      const r = Math.random();
+      const type = r < .3 ? 'colosse' : r < .65 ? 'serpentin' : 'squelette';
+      const hp = type === 'colosse' ? 4 : 1;
+      enemies.push({
+        x: W + (type === 'colosse' ? 80 : 50), y: SOL,
+        vx: type === 'colosse' ? -rnd(1.2, 1.6) : -rnd(1.6, 2.2 + niveau*.15),
+        type, hp, hpMax: hp, elite: false, ph: Math.random()*6.28,
+      });
+      particileOrage(W - 20, SOL - 60);
+    }, 600 + i * 650);
+  }
+}
+function majDragon() {
+  const d = dragon;
+  d.t++; d.timer--;
+  if (d.tirCd > 0) d.tirCd--;
+  if (tour.flash > 0) tour.flash--;
+  if (shake > 0) shake *= .88;
+
+  enemies.forEach(e => {
+    if (e.hp <= 0) return;
+    e.x += e.vx; e.ph += .15;
+    if (e.x < LIMITE_GAUCHE + 10) {
+      tour.pv -= e.type === 'colosse' ? 2 : 1;
+      e.hp = 0; tour.flash = 20; shake = 16; degatFlash = 10;
+      explosion(LIMITE_GAUCHE, SOL-60, '#ff8c3a', 25, 5);
+      popup(LIMITE_GAUCHE + 60, SOL-140, 'LA TOUR EST TOUCHÉE !', '#ff5555');
+      if (tour.pv <= 0) { gameover = true; raisonDefaite = 'tour'; d.actif = false; }
+    }
+  });
+  enemies = enemies.filter(e => e.hp > 0);
+  if (gameover) { majParticules(); return; }
+
+  if (d.timer <= 0) {
+    d.actif = false;
+    victoire = true;
+    score += 500;
+    explosion(d.x, d.y, '#ffe28a', 50, 7);
+    majParticules();
+    return;
+  }
+
+  const v = 6;
+  if (touches['ArrowLeft'])  { d.x -= v; d.face = -1; }
+  if (touches['ArrowRight']) { d.x += v; d.face = 1; }
+  if (touches['ArrowUp'])    d.y -= v*.8;
+  if (touches['ArrowDown'])  d.y += v*.8;
+  d.x = Math.max(60, Math.min(W-60, d.x));
+  d.y = Math.max(90, Math.min(SOL-40, d.y));
+  if (tps % 3 === 0) particules.push({ x:d.x+rnd(-35,35), y:d.y+rnd(0,20), vx:rnd(-.5,.5), vy:rnd(.5,1.5), vie:25, couleur:'#ffe28a', g:0 });
+
+  if (touches['KeyK'] && d.tirCd <= 0) {
+    projectiles.push({ x:d.x + d.face*50, y:d.y, vx:d.face*15, dmg:3, feu:true, or:true, trail:[] });
+    d.tirCd = 9;
+  }
+
+  projectiles = projectiles.filter(p => {
+    p.trail.push({x:p.x, y:p.y}); if (p.trail.length > 7) p.trail.shift();
+    p.x += p.vx;
+    for (const e of enemies) {
+      if (e.hp > 0 && Math.abs(p.x - e.x) < (e.type === 'colosse' ? 34 : 26)) {
+        e.hp -= p.dmg; p.x = 1e9;
+        if (e.hp <= 0) {
+          score += 75;
+          explosion(e.x, e.y-28, '#ff9a3a', 20, 5);
+          popup(e.x, e.y-70, '+75', '#ffb43a');
+          shake = Math.max(shake, 5);
+        } else explosion(e.x, e.y-20, '#ff9a3a', 6, 2);
+        break;
+      }
+    }
+    return p.x > -30 && p.x < W+30;
+  });
+
+  majParticules();
+}
+
+function gagnerChi(n) {
+  chi = Math.min(CHIMAX, chi + n);
+  if (chi >= CHIMAX && !chiAnnonce) {
+    chiAnnonce = true;
+    popup(PLAT.x + PLAT.w/2, PLAT.y - 80, '✨ MONTE SUR LA PASSERELLE !', '#ffd54a');
+    explosion(PLAT.x + PLAT.w/2, PLAT.y, '#ffd54a', 25, 4);
+  }
+}
+
+// ---------- Vagues ----------
+let ennemisRestants = 0;
+function spawnVague() {
+  vague++;
+  vagueAnnonce = 130;
+  // 💀 Vague 5 : le boss !
+  if (vague >= 5) { spawnBoss(); return; }
+
+  // ☠️ Vague 4 : ASSAUT FINAL
+  const assaut = vague === 4;
+  ennemisRestants = assaut ? Math.min(22, 10 + vague * 2) : Math.min(16, 4 + vague * 2);
+  const delai = assaut ? Math.max(280, 520 - niveau * 40)
+                       : Math.max(420, 850 - niveau * 90);
+  if (assaut) popup(W/2, 240, '☠️ ASSAUT FINAL AVANT L\'OVERLORD ☠️', '#ff5555');
+
+  for (let i = 0; i < ennemisRestants; i++) {
+    setTimeout(() => {
+      if (gameover || victoire || lloyd) return;
+      const r = Math.random();
+      let type = 'squelette';
+      const colosseOK = vague >= 2
+        && tps - dernierColosse > INTERVALLE_COLOSSE
+        && !enemies.some(en => en.type === 'colosse');
+      if (colosseOK && r < (assaut ? .45 : Math.min(.12 + vague*.04, .40))) {
+        type = 'colosse';
+        dernierColosse = tps;
+      } else if (r < .35) {
+        type = assaut && Math.random() < .5 ? 'garde' : 'serpentin';
+      } else if (vague >= 3 && r < .55) {
+        type = 'garde';
+      } else {
+        type = 'serpentin';
+      }
+      const boost = assaut ? 1.35 : 1;
+      const hpGarde = assaut ? 3 : 2;
+      enemies.push({
+        x: W + (type === 'colosse' ? 80 : 50), y: SOL,
+        vx: type === 'colosse' ? -rnd(.5, .75 + vague*.05) * boost
+          : type === 'garde' ? -rnd(1.5, 2 + vague*.2) * boost
+          : -rnd(1.1 + vague*.08, 1.5 + vague*.3) * boost,
+        type,
+        hp: type === 'garde' ? hpGarde : 1,
+        hpMax: type === 'garde' ? hpGarde : 1,
+        elite: false, assaut, ph: Math.random()*6.28,
+      });
+      if (type === 'colosse') popup(W - 120, SOL - 160, '⚠️ COLOSSE D\'OR !', '#ffd54a');
+      particileOrage(W - 20, SOL - 60);
+    }, i * delai);
+  }
+}
+function particileOrage(x,y){ for(let i=0;i<12;i++) particules.push({x,y:y+rnd(-30,30),vx:rnd(-1,1),vy:rnd(-3,-1),vie:30,couleur:'#b28bff',g:.05}); }
+
+const touches = {};
+addEventListener('keydown', e => {
+  touches[e.code] = true;
+  if (['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault();
+  if (gameover && e.code === 'KeyS') { idxNinja = (idxNinja+1) % ninjas.length; reset(); }
+  if (victoire && e.code === 'KeyS') niveauSuivant();
+});
+addEventListener('keyup', e => touches[e.code] = false);
+
+// ---------- 📱 Contrôles tactiles ----------
+if ('ontouchstart' in window || navigator.maxTouchPoints > 0) document.body.classList.add('touch');
+document.querySelectorAll('.tc').forEach(b => {
+  const k = b.dataset.k;
+  const on = e => {
+    e.preventDefault(); e.stopPropagation();
+    touches[k] = true; b.classList.add('pressed');
+    if (k === 'KeyS' && gameover) { idxNinja = (idxNinja+1) % ninjas.length; reset(); }
+    if (k === 'KeyS' && victoire) niveauSuivant();
+  };
+  const off = e => { e.preventDefault(); touches[k] = false; b.classList.remove('pressed'); };
+  b.addEventListener('touchstart', on, {passive:false});
+  b.addEventListener('touchend', off, {passive:false});
+  b.addEventListener('touchcancel', off, {passive:false});
+  b.addEventListener('mousedown', on);
+  b.addEventListener('mouseup', off);
+  b.addEventListener('mouseleave', off);
+});
+document.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
+
+// 🔄 Rotation automatique en portrait
+const wrapEl = document.getElementById('wrap');
+function majOrientation() {
+  const portrait = window.innerHeight > window.innerWidth;
+  wrapEl.classList.toggle('rotate', portrait && document.body.classList.contains('touch'));
+}
+addEventListener('resize', majOrientation);
+addEventListener('orientationchange', () => setTimeout(majOrientation, 200));
+majOrientation();
+
+function explosion(x,y,c,n=16,pw=4){
+  for(let i=0;i<n;i++){ const a=Math.random()*6.28, v=rnd(1,pw);
+    particules.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-1.5,vie:40,couleur:c,g:.12}); }
+}
+function popup(x,y,txt,c){ popups.push({x,y,txt,c,vie:55}); }
+function tuerEnnemi(e, pts) {
+  e.hp = 0;
+  score += pts;
+  if (!lloyd) gagnerChi(e.type === 'colosse' ? 25 : 12);
+  explosion(e.x, e.y - 28, lloyd ? '#ffe28a' : '#9dffb0', 18, 5);
+  popup(e.x, e.y - 70, `+${pts}`, lloyd ? '#ffd54a' : '#9dffb0');
+}
+
+// ---------- Logique ----------
+function maj() {
+  tps++;
+  if (gameover || victoire) { majParticules(); return; }
+  if (dragon.actif) { majDragon(); return; }
+  if (tour.flash > 0) tour.flash--;
+  if (ninja.descend > 0) ninja.descend--;
+
+  ninja.vx = touches['ArrowLeft'] ? -5.2 : touches['ArrowRight'] ? 5.2 : 0;
+  if (ninja.vx !== 0) { ninja.face = Math.sign(ninja.vx); ninja.course += .28; }
+
+  const auSol = ninja.y >= SOL - .5 || ninja.surPlat;
+  if (touches['ArrowDown'] && ninja.surPlat) {
+    ninja.surPlat = false; ninja.descend = 12; ninja.y += 8; ninja.vy = 1;
+  } else if (touches['Space'] && auSol) {
+    ninja.vy = -15; ninja.surPlat = false;
+    explosion(ninja.x, ninja.y, '#8a7fd0', 6, 2);
+  }
+
+  ninja.vy += .7; ninja.x += ninja.vx; ninja.y += ninja.vy;
+  ninja.x = Math.max(LIMITE_GAUCHE, Math.min(LIMITE_DROITE, ninja.x));
+
+  // 🌉 Atterrissage sur la passerelle
+  ninja.surPlat = false;
+  if ((chi >= CHIMAX || lloyd) && ninja.vy >= 0 && ninja.descend <= 0 &&
+      ninja.x > PLAT.x - 8 && ninja.x < PLAT.x + PLAT.w + 8 &&
+      ninja.y >= PLAT.y && ninja.y - ninja.vy <= PLAT.y + 8) {
+    ninja.y = PLAT.y; ninja.vy = 0; ninja.surPlat = true;
+    if (chi >= CHIMAX && !lloyd) transformerLloyd();
+  }
+  if (ninja.y >= SOL) {
+    if (ninja.vy > 10) explosion(ninja.x, SOL, '#8a7fd0', 5, 2);
+    ninja.y = SOL; ninja.vy = 0;
+  }
+  if (ninja.invinc > 0) ninja.invinc--;
+  if (spinCooldown > 0) spinCooldown--;
+  if (tirsCooldown > 0) tirsCooldown--;
+  if (shake > 0) shake *= .88;
+  if (degatFlash > 0) degatFlash--;
+  if (vagueAnnonce > 0) vagueAnnonce--;
+
+  if (touches['KeyK'] && tirsCooldown <= 0 && spinActif <= 0) {
+    if (lloyd) {
+      projectiles.push({ x:ninja.x + ninja.face*14, y:ninja.y-38, vx:ninja.face*14, dmg:2, or:true, feu:false, trail:[] });
+      tirsCooldown = 7;
+    } else {
+      projectiles.push({ x:ninja.x + ninja.face*14, y:ninja.y-38, vx:ninja.face*11, dmg:1, or:false, feu:false, trail:[] });
+      tirsCooldown = 14;
+    }
+  }
+  if (touches['KeyS'] && spinCooldown <= 0 && spinActif <= 0) {
+    spinActif = 70; spinCooldown = 480; shake = 14;
+    popup(ninja.x, ninja.y-90, 'SPINJITZU !', '#ffd54a');
+  }
+  if (spinActif > 0) {
+    spinActif--;
+    if (tps % 2 === 0) {
+      const a = tps*.4;
+      particules.push({ x:ninja.x+Math.cos(a)*rnd(30,70), y:ninja.y-30+Math.sin(a)*rnd(15,45),
+        vx:rnd(-2,2), vy:rnd(-2.5,.5), vie:28, couleur:lloyd ? LLOYD.aura : ninjas[idxNinja].aura, g:0 });
+    }
+    if (spinActif % 7 === 0) {
+      enemies.forEach(e => {
+        if (e.hp > 0 && Math.abs(e.x - ninja.x) < 130) {
+          e.hp -= 2;
+          if (e.hp <= 0) {
+            tuerEnnemi(e, e.elite ? 250 : e.type === 'colosse' ? 250 : 100);
+            shake = Math.max(shake, 8);
+          } else {
+            explosion(e.x, e.y-25, '#ffd54a', 10, 4);
+            popup(e.x, e.y-90, 'RÉSISTE !', '#aaa');
+          }
+        }
+      });
+    }
+  }
+
+  majBoss();
+
+  // 💚 Bolides de l'Overlord
+  bolts = bolts.filter(b => {
+    b.x += b.vx; b.y += b.vy;
+    if (ninja.invinc <= 0 && Math.abs(b.x-ninja.x) < 18 && Math.abs(b.y-(ninja.y-32)) < 28) {
+      ninja.pv--; ninja.invinc = 90; degatFlash = 16; shake = 12;
+      explosion(ninja.x, ninja.y-30, '#7dff7d', 12);
+      return false;
+    }
+    return b.x > -30 && b.x < W+30 && b.y > -30 && b.y < H+30;
+  });
+
+  projectiles = projectiles.filter(p => {
+    p.trail.push({x:p.x, y:p.y}); if (p.trail.length > 7) p.trail.shift();
+    p.x += p.vx;
+    if (boss && !boss.mort && Math.abs(p.x-boss.x) < 48 && Math.abs(p.y-boss.y) < 55) {
+      boss.hp -= p.dmg; boss.flash = 6;
+      explosion(boss.x + rnd(-25,25), boss.y + rnd(-25,25), p.feu ? '#ff9a3a' : '#7dff7d', 8, 3);
+      if (boss.hp <= 0) vaincreBoss();
+      p.x = 1e9;
+      return false;
+    }
+    for (const e of enemies) {
+      if (e.hp > 0 && Math.abs(p.x-e.x) < (e.type === 'colosse' ? 34 : 26)) {
+        if (e.type === 'colosse' && !p.or) {
+          explosion(e.x + (p.vx > 0 ? -25 : 25), p.y, '#ffd54a', 8, 3);
+          popup(e.x, e.y - 100, 'INUTILE !', '#aaa');
+          p.x = 1e9;
+        } else {
+          e.hp -= p.dmg; p.x = 1e9;
+          if (e.hp <= 0) tuerEnnemi(e, e.elite ? 150 : 50);
+          else explosion(e.x, e.y - 20, p.feu ? '#ff9a3a' : p.or ? '#ffd54a' : '#ccc', 6, 2);
+        }
+        break;
+      }
+    }
+    return p.x > -30 && p.x < W+30;
+  });
+
+  enemies.forEach(e => {
+    if (e.hp <= 0) return;
+    e.x += e.vx; e.ph += .15;
+    if (e.x < LIMITE_GAUCHE + 10) {
+      tour.pv -= e.type === 'colosse' ? 2 : 1;
+      e.hp = 0; tour.flash = 20; shake = 16; degatFlash = 10;
+      explosion(LIMITE_GAUCHE, SOL-60, '#ff8c3a', 25, 5);
+      popup(LIMITE_GAUCHE + 60, SOL-140, 'LA TOUR EST TOUCHÉE !', '#ff5555');
+      if (tour.pv <= 0) { gameover = true; raisonDefaite = 'tour';
+        explosion(LIMITE_GAUCHE, SOL-80, '#ff8c3a', 50, 7); }
+      return;
+    }
+    const portee = e.type === 'colosse' ? 45 : 30;
+    const auNiveauDuSol = Math.abs(ninja.y - SOL) < 70;
+    if (auNiveauDuSol && ninja.invinc <= 0 && Math.abs(e.x-ninja.x) < portee && ninja.y-45 < e.y) {
+      ninja.pv -= e.type === 'colosse' ? 2 : 1;
+      ninja.invinc = 90; degatFlash = 16; shake = e.type === 'colosse' ? 16 : 12;
+      explosion(ninja.x, ninja.y-30, '#ff5555', 14);
+      e.x += e.type === 'colosse' ? 30 : 70;
+    }
+  });
+  enemies = enemies.filter(e => {
+    if (e.hp <= 0) {
+      if (e.elite) ennemisElite--; else ennemisRestants--;
+      return false;
+    }
+    return true;
+  });
+
+  if (lloyd && ennemisElite <= 0 && enemies.length === 0 && elitesEnAttente <= 0) {
+    lloyd = false;
+    popup(W/2, 200, 'LLOYD REPREND LA DÉFENSE !', '#ffd54a');
+    setTimeout(spawnVague, 1500);
+  }
+  if (!gameover && !victoire && !lloyd && (!boss || boss.mort) && ennemisRestants <= 0 && enemies.length === 0) {
+    score += 200; gagnerChi(10);
+    popup(W/2, 200, 'VAGUE REPOUSSÉE +200', '#ffd54a');
+    ennemisRestants = 999;
+    setTimeout(spawnVague, 1200);
+  }
+  if (ninja.pv <= 0 && !gameover) {
+    gameover = true; raisonDefaite = 'ninja';
+    explosion(ninja.x, ninja.y-30, lloyd ? LLOYD.aura : ninjas[idxNinja].aura, 40, 6);
+  }
+
+  if (tps % 20 === 0) braises.push({ x:Math.random()*W, y:SOL+rnd(-5,0), v:rnd(.4,1), ph:Math.random()*6.28 });
+  majParticules();
+}
+function majParticules() {
+  particules = particules.filter(p => { p.x+=p.vx; p.y+=p.vy; p.vy+=p.g; return --p.vie > 0; });
+  popups = popups.filter(p => { p.y -= 1; return --p.vie > 0; });
+  for (const b of braises) { b.y -= b.v; b.x += Math.sin(tps*.03+b.ph)*.4; }
+  for (const f of brumes) { f.x += f.v; if (f.x > W+220) f.x = -220; if (f.x < -220) f.x = W+220; }
+}
+
+// ---------- Dessin ----------
+function dessineFond() {
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0b0b22'); g.addColorStop(.55,'#251a4a'); g.addColorStop(1,'#3d2358');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  for (const s of etoiles) {
+    ctx.globalAlpha = .4 + Math.sin(tps*.04 + s.p)*.35;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(s.x, s.y, s.r, s.r);
+  }
+  ctx.globalAlpha = 1;
+
+  const halo = ctx.createRadialGradient(790,85,10, 790,85,120);
+  halo.addColorStop(0,'rgba(255,240,190,.55)'); halo.addColorStop(1,'rgba(255,240,190,0)');
+  ctx.fillStyle = halo; ctx.fillRect(650,-60,280,290);
+  ctx.fillStyle = '#fff3cf';
+  ctx.beginPath(); ctx.arc(790,85,38,0,6.28); ctx.fill();
+  ctx.fillStyle = 'rgba(210,190,150,.5)';
+  ctx.beginPath(); ctx.arc(778,75,7,0,6.28); ctx.arc(800,98,5,0,6.28); ctx.arc(795,70,4,0,6.28); ctx.fill();
+
+  const dessineVille = (ville, col, dy) => {
+    ctx.fillStyle = col;
+    for (const b of ville) ctx.fillRect(b.x, SOL-b.h+dy, b.w, b.h);
+    for (const b of ville) for (const f of b.fen) {
+      if (!f.on) continue;
+      ctx.fillStyle = Math.sin(tps*.01+f.p) > -.8 ? 'rgba(255,205,110,.75)' : 'rgba(255,205,110,.15)';
+      ctx.fillRect(f.x, f.y+dy, 5, 7);
+    }
+  };
+  dessineVille(villeLoin, '#1b1b38', -18);
+  dessineVille(villePres, '#12122a', 0);
+
+  for (const f of brumes) {
+    const fg = ctx.createRadialGradient(f.x,f.y,10, f.x,f.y,f.r);
+    fg.addColorStop(0,'rgba(160,140,220,.10)'); fg.addColorStop(1,'rgba(160,140,220,0)');
+    ctx.fillStyle = fg;
+    ctx.fillRect(f.x-f.r, f.y-f.r*.5, f.r*2, f.r);
+  }
+
+  const sg = ctx.createLinearGradient(0,SOL,0,H);
+  sg.addColorStop(0,'#221c38'); sg.addColorStop(1,'#0d0a18');
+  ctx.fillStyle = sg; ctx.fillRect(0,SOL,W,H-SOL);
+  ctx.fillStyle = 'rgba(255,190,60,.9)'; ctx.fillRect(0,SOL,W,2.5);
+  ctx.fillStyle = 'rgba(255,190,60,.25)'; ctx.fillRect(0,SOL+2.5,W,6);
+  ctx.strokeStyle = 'rgba(255,255,255,.05)'; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 60) { ctx.beginPath(); ctx.moveTo(x,SOL); ctx.lineTo(x,H); ctx.stroke(); }
+
+  for (const b of braises) {
+    if (b.y < 0) continue;
+    ctx.globalAlpha = Math.min(1, (b.y-60)/300)*.8;
+    ctx.fillStyle = '#ffab4a';
+    ctx.fillRect(b.x, b.y, 2.5, 2.5);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// 🌉 La grande passerelle
+function dessinePlateforme() {
+  const {x, w, y} = PLAT;
+  const prete = chi >= CHIMAX || lloyd;
+
+  if (prete) {
+    const pl = .5 + Math.sin(tps*.1)*.3;
+    const hg = ctx.createRadialGradient(x+w/2, y, 20, x+w/2, y, 160);
+    hg.addColorStop(0, `rgba(255,213,74,${.3*pl+.15})`); hg.addColorStop(1, 'rgba(255,213,74,0)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(x-120, y-140, w+240, 220);
+  } else {
+    ctx.globalAlpha = .65;
+  }
+
+  ctx.fillStyle = '#2a1e38';
+  ctx.fillRect(x+14, y+14, 14, SOL-y-14);
+  ctx.fillRect(x+w/2-7, y+14, 14, SOL-y-14);
+  ctx.fillRect(x+w-28, y+14, 14, SOL-y-14);
+  ctx.strokeStyle = 'rgba(255,213,74,.3)'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x+20, y-40); ctx.quadraticCurveTo(x+w/2, y+30, x+w-20, y-40);
+  ctx.stroke();
+  const pg = ctx.createLinearGradient(0, y, 0, y+14);
+  pg.addColorStop(0, prete ? '#7a6230' : '#5a4528'); pg.addColorStop(1, '#2a1e38');
+  ctx.fillStyle = pg;
+  ctx.beginPath(); ctx.roundRect(x, y, w, 14, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.lineWidth = 1;
+  for (let px = x+18; px < x+w; px += 22) {
+    ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y+14); ctx.stroke();
+  }
+  ctx.fillStyle = prete ? '#ffd54a' : 'rgba(255,213,74,.4)';
+  ctx.fillRect(x, y, w, 3);
+  ctx.fillStyle = '#5a4a70';
+  for (let px = x+8; px < x+w-4; px += 26) ctx.fillRect(px, y-26, 5, 26);
+  ctx.fillStyle = '#6a5a82'; ctx.fillRect(x, y-30, w, 6);
+  const lum = Math.sin(tps*.06) > -.7;
+  ctx.fillStyle = lum ? '#ffcf6e' : '#7a5a2e';
+  ctx.shadowColor = '#ffcf6e'; ctx.shadowBlur = lum ? 10 : 0;
+  ctx.beginPath(); ctx.arc(x+10, y-36, 5, 0, 6.28); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+w/2, y-46, 5, 0, 6.28); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+w-10, y-36, 5, 0, 6.28); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+
+  if (prete && !lloyd) {
+    const flecheY = y - 66 + Math.sin(tps*.12)*8;
+    ctx.fillStyle = '#ffd54a';
+    ctx.shadowColor = '#ffd54a'; ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.moveTo(x+w/2, y-48);
+    ctx.lineTo(x+w/2-12, flecheY);
+    ctx.lineTo(x+w/2-5, flecheY);
+    ctx.lineTo(x+w/2-5, flecheY-14);
+    ctx.lineTo(x+w/2+5, flecheY-14);
+    ctx.lineTo(x+w/2+5, flecheY);
+    ctx.lineTo(x+w/2+12, flecheY);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+  } else if (!lloyd) {
+    ctx.fillStyle = 'rgba(200,200,230,.5)';
+    ctx.font = '11px "Russo One", sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(`CHI ${Math.floor(chi)}/${CHIMAX}`, x+w/2, y-56);
+    ctx.textAlign = 'left';
+  }
+}
+
+function dessineTour() {
+  const x = 45;
+  ctx.save();
+  if (tour.flash > 0 && tour.flash % 6 < 3) ctx.globalAlpha = .5;
+
+  const hg = ctx.createRadialGradient(x, SOL-90, 20, x, SOL-90, 130);
+  hg.addColorStop(0,'rgba(255,200,90,.15)'); hg.addColorStop(1,'rgba(255,200,90,0)');
+  ctx.fillStyle = hg; ctx.fillRect(x-130, SOL-220, 260, 240);
+
+  ctx.fillStyle = '#3a2a4a';
+  ctx.fillRect(x-32, SOL-130, 64, 130);
+  ctx.fillStyle = '#2a1e38';
+  ctx.fillRect(x-32, SOL-130, 10, 130);
+
+  ctx.fillStyle = '#1a1226';
+  ctx.beginPath(); ctx.roundRect(x-12, SOL-40, 24, 40, [12,12,0,0]); ctx.fill();
+
+  ctx.fillStyle = Math.sin(tps*.05) > -.6 ? '#ffcf6e' : '#7a5a2e';
+  ctx.fillRect(x-6, SOL-105, 12, 14);
+  ctx.fillRect(x-6, SOL-75, 12, 14);
+
+  const toit = (y2, l) => {
+    ctx.fillStyle = '#b03030';
+    ctx.beginPath();
+    ctx.moveTo(x-l, y2); ctx.quadraticCurveTo(x-l*.6, y2-14, x, y2-16);
+    ctx.quadraticCurveTo(x+l*.6, y2-14, x+l, y2);
+    ctx.quadraticCurveTo(x, y2-6, x-l, y2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x-l, y2); ctx.quadraticCurveTo(x, y2-6, x+l, y2); ctx.stroke();
+  };
+  toit(SOL-128, 52); toit(SOL-92, 44); toit(SOL-56, 58);
+
+  ctx.fillStyle = '#ffd54a';
+  ctx.beginPath(); ctx.arc(x, SOL-150, 4, 0, 6.28); ctx.fill();
+  ctx.fillRect(x-1.5, SOL-162, 3, 14);
+
+  ctx.restore();
+
+  const bw = 90, bx = x - bw/2, by = SOL-185;
+  ctx.fillStyle = 'rgba(10,10,25,.7)';
+  ctx.beginPath(); ctx.roundRect(bx-3, by-3, bw+6, 14, 6); ctx.fill();
+  const pct = Math.max(0, tour.pv/tour.max);
+  ctx.fillStyle = pct > .5 ? '#5ad46a' : pct > .25 ? '#ffd54a' : '#ff4b5c';
+  ctx.beginPath(); ctx.roundRect(bx, by, bw*pct, 8, 4); ctx.fill();
+}
+
+// 💀 Dessin de l'Overlord
+function dessineBoss() {
+  if (!boss || boss.mort) return;
+  const b = boss;
+  ctx.save(); ctx.translate(b.x, b.y + Math.sin(b.t*.05)*6);
+
+  const g = ctx.createRadialGradient(0,0,10,0,0,110);
+  g.addColorStop(0,'rgba(90,255,120,.3)'); g.addColorStop(1,'rgba(90,255,120,0)');
+  ctx.fillStyle = g; ctx.fillRect(-110,-110,220,220);
+
+  ctx.fillStyle = b.flash > 0 ? '#ffffff' : '#1a0a2a';
+  ctx.beginPath();
+  ctx.moveTo(-45,-30); ctx.lineTo(0,-58); ctx.lineTo(45,-30);
+  ctx.lineTo(30, 50+Math.sin(b.t*.1)*6); ctx.lineTo(0,35); ctx.lineTo(-30, 50+Math.sin(b.t*.1+2)*6);
+  ctx.closePath(); ctx.fill();
+
+  ctx.fillStyle = b.flash > 0 ? '#ffffff' : '#241436';
+  ctx.beginPath();
+  ctx.moveTo(0,-55); ctx.lineTo(35,-15); ctx.lineTo(22,40); ctx.lineTo(-22,40); ctx.lineTo(-35,-15);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#7dff7d'; ctx.lineWidth = 2; ctx.stroke();
+
+  const pulse = .6 + Math.sin(b.t*.12)*.4;
+  ctx.fillStyle = `rgba(125,255,125,${pulse})`;
+  ctx.shadowColor = '#7dff7d'; ctx.shadowBlur = 20;
+  ctx.beginPath(); ctx.arc(0,0,12,0,6.28); ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = '#7dff7d';
+  ctx.fillRect(-16,-38,9,5); ctx.fillRect(7,-38,9,5);
+
+  ctx.strokeStyle = '#4a3a5e'; ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-12,-52); ctx.quadraticCurveTo(-24,-72,-14,-80);
+  ctx.moveTo(12,-52); ctx.quadraticCurveTo(24,-72,14,-80);
+  ctx.stroke();
+  ctx.restore();
+
+  const bw = 360, bx = W/2 - bw/2, by = 80;
+  ctx.fillStyle = 'rgba(10,10,25,.7)';
+  ctx.beginPath(); ctx.roundRect(bx-6, by-22, bw+12, 40, 8); ctx.fill();
+  ctx.fillStyle = '#7dff7d'; ctx.font = '13px "Russo One", sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('💀 L\'OVERLORD 💀', W/2, by-7);
+  ctx.fillStyle = 'rgba(255,255,255,.15)';
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, 10, 5); ctx.fill();
+  const pct = Math.max(0, boss.hp / boss.hpMax);
+  const bgd = ctx.createLinearGradient(bx, 0, bx+bw, 0);
+  bgd.addColorStop(0, '#d42a2a'); bgd.addColorStop(1, '#7dff7d');
+  ctx.fillStyle = bgd;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw*pct, 10, 5); ctx.fill();
+  ctx.textAlign = 'left';
+}
+
+function dessineNinja() {
+  const n = lloyd ? LLOYD : ninjas[idxNinja], x = ninja.x, y = ninja.y;
+  if (ninja.invinc > 0 && ninja.invinc % 8 < 4) return;
+
+  ctx.fillStyle = 'rgba(0,0,0,.3)';
+  ctx.beginPath(); ctx.ellipse(x, SOL+6, Math.max(8, 22 - (SOL-y)*.06), 5, 0, 0, 6.28); ctx.fill();
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (lloyd) {
+    const lg = ctx.createRadialGradient(0,-35,5, 0,-35,60);
+    lg.addColorStop(0,'rgba(255,226,138,.35)'); lg.addColorStop(1,'rgba(255,226,138,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(-60,-95,120,120);
+  }
+
+  if (spinActif > 0) {
+    const t = tps * .45;
+    ctx.translate(0, -34);
+    const ag = ctx.createRadialGradient(0,0,5, 0,0,90);
+    ag.addColorStop(0, n.aura); ag.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = .25; ctx.fillStyle = ag;
+    ctx.fillRect(-95,-95,190,190); ctx.globalAlpha = 1;
+    for (let i = 0; i < 4; i++) {
+      ctx.save(); ctx.rotate(t + i*1.57);
+      const sc = .55 + Math.sin(t*1.4+i)*.45;
+      ctx.scale(sc, 1);
+      ctx.strokeStyle = i%2 ? n.aura : '#fff';
+      ctx.lineWidth = 4 - i*.6; ctx.globalAlpha = .85 - i*.15;
+      ctx.beginPath(); ctx.arc(0,0, 34+i*13, 0, 4.4); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = n.corps;
+    ctx.beginPath(); ctx.arc(0,0,15,0,6.28); ctx.fill();
+    ctx.fillStyle = n.sombre;
+    ctx.beginPath(); ctx.arc(0,0,15, t, t+2.2); ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const enLair = ninja.y < (ninja.surPlat ? PLAT.y : SOL) - 1;
+  const jambe = enLair ? .5 : Math.sin(ninja.course) * (ninja.vx ? 1 : 0);
+
+  ctx.strokeStyle = n.echarpe; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-ninja.face*6, -46);
+  for (let i = 1; i <= 4; i++)
+    ctx.lineTo(-ninja.face*(6+i*9), -46 + Math.sin(tps*.25 + i)*5 + i*2);
+  ctx.stroke();
+
+  ctx.strokeStyle = n.sombre; ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(-4,-18); ctx.lineTo(-4 + jambe*9, enLair ? -6 : 0);
+  ctx.moveTo(4,-18);  ctx.lineTo(4 - jambe*9, enLair ? -8 : 0);
+  ctx.stroke();
+
+  const tg = ctx.createLinearGradient(0,-48,0,-16);
+  tg.addColorStop(0, n.corps); tg.addColorStop(1, n.sombre);
+  ctx.fillStyle = tg;
+  ctx.beginPath(); ctx.roundRect(-11, -48, 22, 32, 6); ctx.fill();
+  ctx.fillStyle = n.echarpe; ctx.fillRect(-11,-24,22,4);
+
+  ctx.strokeStyle = n.corps; ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-8,-42); ctx.lineTo(-14 - jambe*6, -30);
+  ctx.moveTo(8,-42);  ctx.lineTo(14 + jambe*6, -30);
+  ctx.stroke();
+
+  ctx.fillStyle = '#f4c9a0';
+  ctx.beginPath(); ctx.arc(0,-58,10.5,0,6.28); ctx.fill();
+  ctx.fillStyle = n.corps;
+  ctx.beginPath(); ctx.arc(0,-59,11.5, Math.PI*.95, Math.PI*2.05); ctx.fill();
+  ctx.fillRect(-11.5,-60,23,6);
+  ctx.fillStyle = '#111'; ctx.fillRect(-9,-59,18,5);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(ninja.face*2 - 3, -58.5, 4, 3.5);
+  ctx.fillRect(ninja.face*2 + 3, -58.5, 3, 3.5);
+
+  ctx.restore();
+}
+
+// 🐉 Le Dragon d'Or à quatre têtes
+function dessineDragon() {
+  const d = dragon;
+  ctx.save(); ctx.translate(d.x, d.y);
+
+  const g = ctx.createRadialGradient(0,0,10,0,0,110);
+  g.addColorStop(0,'rgba(255,226,138,.4)'); g.addColorStop(1,'rgba(255,226,138,0)');
+  ctx.fillStyle = g; ctx.fillRect(-110,-110,220,220);
+
+  ctx.scale(d.face, 1);
+
+  const bat = Math.sin(d.t*.18)*.5;
+  ctx.fillStyle = 'rgba(240,200,80,.9)';
+  for (const s of [-1,1]) {
+    ctx.save(); ctx.translate(0,-6); ctx.rotate(s*(.45+bat*.35));
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.quadraticCurveTo(s*50,-45, s*78,-20);
+    ctx.quadraticCurveTo(s*55,-8, 0,10);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = '#d4a840'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-30,6);
+  for (let i = 1; i <= 4; i++) ctx.lineTo(-30 - i*15, 6 + Math.sin(d.t*.15 + i)*7);
+  ctx.stroke();
+
+  const bg = ctx.createLinearGradient(0,-22,0,22);
+  bg.addColorStop(0,'#f0c850'); bg.addColorStop(1,'#a07820');
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.ellipse(0,2,36,20,0,0,6.28); ctx.fill();
+
+  ctx.fillStyle = '#c89830';
+  ctx.beginPath();
+  ctx.ellipse(-12,18,7,5,0,0,6.28);
+  ctx.ellipse(14,18,7,5,0,0,6.28);
+  ctx.fill();
+
+  const cous = [ {x:-32,y:-28}, {x:-13,y:-40}, {x:13,y:-40}, {x:32,y:-28} ];
+  cous.forEach((c, i) => {
+    ctx.strokeStyle = '#e0b040'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(c.x*.4, -6);
+    ctx.quadraticCurveTo(c.x*.85, c.y*.7, c.x, c.y);
+    ctx.stroke();
+    ctx.save(); ctx.translate(c.x, c.y);
+    const dir = c.x < 0 ? -1 : 1;
+    ctx.scale(dir, 1);
+    ctx.fillStyle = '#f0c850';
+    ctx.beginPath(); ctx.ellipse(7, 1, 11, 6, 0, 0, 6.28); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 8, 0, 6.28); ctx.fill();
+    ctx.fillStyle = '#7a3010';
+    ctx.beginPath(); ctx.arc(1, -2, 2.2, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = '#a07820'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-3,-6); ctx.quadraticCurveTo(-8,-13,-3,-16); ctx.stroke();
+    if ((d.t + i*7) % 30 < 8) {
+      ctx.fillStyle = 'rgba(255,140,40,.85)';
+      ctx.beginPath(); ctx.arc(17, 2, 3.5, 0, 6.28); ctx.fill();
+    }
+    ctx.restore();
+  });
+
+  ctx.restore();
+}
+
+function dessineEnnemi(e) {
+  ctx.save(); ctx.translate(e.x, e.y);
+
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.beginPath(); ctx.ellipse(0, 5, e.type === 'colosse' ? 26 : 18, e.type === 'colosse' ? 6 : 4, 0, 0, 6.28); ctx.fill();
+
+  if (e.elite) {
+    const eg = ctx.createRadialGradient(0,-30,5, 0,-30,55);
+    eg.addColorStop(0,'rgba(160,80,255,.25)'); eg.addColorStop(1,'rgba(160,80,255,0)');
+    ctx.fillStyle = eg;
+    ctx.fillRect(-55,-85,110,110);
+  }
+
+  if (e.type === 'colosse') {
+    const pas = Math.sin(e.ph*.6) * 3;
+    ctx.translate(0, pas);
+    ctx.strokeStyle = 'rgba(255,213,74,.6)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(-28, -45, 30, -1.2, 1.2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,213,74,.25)'; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.arc(-28, -45, 30, -1.2, 1.2); ctx.stroke();
+    ctx.fillStyle = '#4a3a20';
+    ctx.fillRect(-16, -28, 12, 28); ctx.fillRect(4, -28, 12, 28);
+    const bg = ctx.createLinearGradient(0, -75, 0, -25);
+    bg.addColorStop(0, '#8a6a2a'); bg.addColorStop(1, '#5a4218');
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.roundRect(-22, -75, 44, 50, 8); ctx.fill();
+    ctx.fillStyle = '#ffd54a';
+    ctx.beginPath(); ctx.moveTo(0, -68); ctx.lineTo(12, -50); ctx.lineTo(0, -32);
+    ctx.lineTo(-12, -50); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6a5228';
+    ctx.beginPath(); ctx.arc(0, -84, 14, Math.PI, 0); ctx.fill();
+    ctx.fillRect(-14, -84, 28, 8);
+    ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-10, -92); ctx.quadraticCurveTo(-20, -104, -12, -110);
+    ctx.moveTo(10, -92);  ctx.quadraticCurveTo(20, -104, 12, -110);
+    ctx.stroke();
+    ctx.fillStyle = '#ff3030';
+    ctx.shadowColor = '#ff3030'; ctx.shadowBlur = 8;
+    ctx.fillRect(-8, -81, 6, 3.5); ctx.fillRect(2, -81, 6, 3.5);
+    ctx.shadowBlur = 0;
+  } else if (e.type === 'garde') {
+    const pas = Math.sin(e.ph)*4;
+    ctx.fillStyle = e.elite ? '#8a8aa8' : '#6a6a78';
+    ctx.beginPath(); ctx.roundRect(-16, -52, 32, 40, 6); ctx.fill();
+    ctx.fillStyle = '#7a7a88';
+    ctx.beginPath(); ctx.arc(0, -62, 11, 0, 6.28); ctx.fill();
+    ctx.fillStyle = '#ff5040';
+    ctx.fillRect(-7, -65, 5, 4); ctx.fillRect(2, -65, 5, 4);
+    ctx.fillStyle = '#55555f';
+    ctx.fillRect(-13, -12, 10, 12); ctx.fillRect(3, -12, 10, 12);
+    ctx.fillStyle = '#8a8a98';
+    ctx.beginPath();
+    ctx.arc(-21, -22 + pas, 6, 0, 6.28);
+    ctx.arc(21, -22 - pas, 6, 0, 6.28);
+    ctx.fill();
+  } else if (e.type === 'squelette') {
+    const pas = Math.sin(e.ph)*4;
+    ctx.strokeStyle = e.elite ? '#e8d8ff' : '#dcdcc8'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0,-26); ctx.lineTo(0,-8);
+    ctx.moveTo(-8,-20); ctx.lineTo(8,-20);
+    ctx.moveTo(0,-8); ctx.lineTo(-5+pas,0);
+    ctx.moveTo(0,-8); ctx.lineTo(5-pas,0);
+    ctx.stroke();
+    ctx.fillStyle = e.elite ? '#f0e8ff' : '#ececd8';
+    ctx.beginPath(); ctx.arc(0,-34,8.5,0,6.28); ctx.fill();
+    ctx.fillStyle = '#200';
+    ctx.fillRect(-5,-37,3.5,4); ctx.fillRect(1.5,-37,3.5,4);
+  } else {
+    const dir = Math.sign(e.vx);
+    ctx.strokeStyle = e.elite ? '#6a3f9f' : '#3f8f3a'; ctx.lineWidth = 13; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0,-8);
+    for (let i = 1; i <= 4; i++)
+      ctx.lineTo(-dir*i*11, -8 + Math.sin(e.ph + i*1.2)*6);
+    ctx.stroke();
+    ctx.strokeStyle = e.elite ? '#8a5fcf' : '#57b04f'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(0,-8);
+    for (let i = 1; i <= 4; i++)
+      ctx.lineTo(-dir*i*11, -10 + Math.sin(e.ph + i*1.2)*6);
+    ctx.stroke();
+    ctx.fillStyle = e.elite ? '#6a3f9f' : '#3f8f3a';
+    ctx.beginPath(); ctx.ellipse(dir*8,-10,10,7,0,0,6.28); ctx.fill();
+    ctx.fillStyle = '#ffdf40';
+    ctx.beginPath(); ctx.arc(dir*11,-12,2.6,0,6.28); ctx.fill();
+    if (Math.sin(e.ph*2) > 0) {
+      ctx.strokeStyle = '#e04040'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(dir*17,-9); ctx.lineTo(dir*24,-7); ctx.stroke();
+    }
+  }
+
+  // 💠 pips de vie
+  if (e.hpMax > 1 && e.hp > 0) {
+    const wPips = e.hpMax * 9;
+    const py = e.type === 'colosse' ? -120 : e.type === 'garde' ? -82 : -55;
+    for (let i = 0; i < e.hpMax; i++) {
+      ctx.fillStyle = i < e.hp ? (e.elite ? '#c084ff' : '#ffb46a') : 'rgba(255,255,255,.15)';
+      ctx.fillRect(-wPips/2 + i*9, py, 6, 6);
+    }
+  }
+  ctx.restore();
+}
+
+function dessine() {
+  ctx.save();
+  if (shake > .5) ctx.translate(rnd(-shake,shake), rnd(-shake,shake));
+
+  dessineFond();
+  dessineTour();
+  dessinePlateforme();
+  dessineBoss();
+
+  for (const b of bolts) {
+    ctx.save();
+    ctx.shadowColor = '#7dff7d'; ctx.shadowBlur = 15;
+    ctx.fillStyle = '#a8ffb0';
+    ctx.beginPath(); ctx.arc(b.x, b.y, 7, 0, 6.28); ctx.fill();
+    ctx.fillStyle = '#e8ffe8';
+    ctx.beginPath(); ctx.arc(b.x, b.y, 3, 0, 6.28); ctx.fill();
+    ctx.restore();
+  }
+
+  for (const p of projectiles) {
+    p.trail.forEach((t,i) => {
+      ctx.globalAlpha = i/p.trail.length*.4;
+      ctx.fillStyle = p.feu ? '#ff9a3a' : p.or ? '#ffe28a' : '#cfe8ff';
+      ctx.beginPath(); ctx.arc(t.x, t.y, p.feu ? 5 : p.or ? 4 : 3, 0, 6.28); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    if (p.feu) {
+      ctx.save();
+      ctx.shadowColor = '#ff8c00'; ctx.shadowBlur = 18;
+      ctx.fillStyle = '#ffb43a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, 6.28); ctx.fill();
+      ctx.fillStyle = '#fff0a0';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 6.28); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(tps*.6);
+      const taille = p.or ? 1.4 : 1;
+      ctx.shadowColor = p.or ? '#ffd54a' : '#aee2ff'; ctx.shadowBlur = 12;
+      ctx.fillStyle = p.or ? '#ffe28a' : '#e8f4ff';
+      for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI/2); ctx.beginPath();
+        ctx.moveTo(0,-3*taille); ctx.lineTo(4*taille,-11*taille); ctx.lineTo(-4*taille,-11*taille); ctx.closePath(); ctx.fill(); }
+      ctx.beginPath(); ctx.arc(0,0,3*taille,0,6.28); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  enemies.forEach(dessineEnnemi);
+  if (dragon.actif) dessineDragon(); else dessineNinja();
+
+  for (const p of particules) {
+    ctx.globalAlpha = Math.min(1, p.vie/30);
+    ctx.fillStyle = p.couleur;
+    ctx.fillRect(p.x-2.5, p.y-2.5, 5, 5);
+  }
+  ctx.globalAlpha = 1;
+
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.vie/30);
+    ctx.font = 'bold 22px "Russo One", sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = p.c;
+    ctx.shadowColor = p.c; ctx.shadowBlur = 10;
+    ctx.fillText(p.txt, p.x, p.y);
+    ctx.shadowBlur = 0;
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  ctx.restore();
+
+  const v = ctx.createRadialGradient(W/2,H/2,H*.5, W/2,H/2,H);
+  v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,.45)');
+  ctx.fillStyle = v; ctx.fillRect(0,0,W,H);
+  if (degatFlash > 0) {
+    ctx.fillStyle = `rgba(255,30,30,${degatFlash/50})`;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  // ---- HUD ----
+  ctx.textAlign = 'left';
+  ctx.font = '18px "Russo One", sans-serif';
+  ctx.fillStyle = 'rgba(10,10,25,.55)';
+  ctx.beginPath(); ctx.roundRect(14,14,210,64,10); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(W-284,14,270,64,10); ctx.fill();
+
+  ctx.fillStyle = '#ffd54a';
+  ctx.fillText(`⭐ ${score}`, 30, 40);
+  ctx.fillStyle = '#cfcfe8';
+  ctx.fillText(`VAGUE ${vague}  —  NIV. ${niveau}`, 30, 66);
+
+  const n = lloyd ? LLOYD : ninjas[idxNinja];
+  ctx.fillStyle = n.corps;
+  ctx.beginPath(); ctx.arc(W-262, 40, 12, 0, 6.28); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(lloyd ? 'LLOYD' : `${n.nom}`, W-244, 40);
+  ctx.font = '11px "Russo One", sans-serif';
+  ctx.fillStyle = '#9a9ac0';
+  ctx.fillText(lloyd ? 'MAÎTRE D\'OR ⚡' : 'MAÎTRE DU ' + ({KAI:'FEU',JAY:'ÉLECTRICO',COLE:'TERRE',ZANE:'GLACE'}[n.nom]), W-244, 54);
+  ctx.font = '17px Arial';
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i < ninja.pv ? '#ff4b5c' : 'rgba(255,255,255,.15)';
+    ctx.fillText('♥', W-268 + i*24, 72);
+  }
+
+  const prets = spinCooldown <= 0;
+  ctx.fillStyle = 'rgba(10,10,25,.55)';
+  ctx.beginPath(); ctx.roundRect(W/2-110, 16, 220, 22, 11); ctx.fill();
+  ctx.fillStyle = prets ? '#ffd54a' : '#5a5a86';
+  const pct = prets ? 1 : 1 - spinCooldown/480;
+  ctx.beginPath(); ctx.roundRect(W/2-106, 19, 212*pct, 16, 8); ctx.fill();
+  ctx.fillStyle = prets ? '#1a1200' : '#cfcfe8';
+  ctx.font = '11px "Russo One", sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(prets ? '🌀 SPINJITZU PRÊT' : 'CHARGE...', W/2, 31);
+
+  if (dragon.actif) {
+    ctx.fillStyle = 'rgba(10,10,25,.55)';
+    ctx.beginPath(); ctx.roundRect(W/2-110, 44, 220, 22, 11); ctx.fill();
+    const dg = ctx.createLinearGradient(W/2-106, 0, W/2+106, 0);
+    dg.addColorStop(0, '#ff8c00'); dg.addColorStop(1, '#ffd54a');
+    ctx.fillStyle = dg;
+    ctx.beginPath(); ctx.roundRect(W/2-106, 47, 212*(dragon.timer/dragon.timerMax), 16, 8); ctx.fill();
+    ctx.fillStyle = '#1a1200';
+    ctx.font = '11px "Russo One", sans-serif';
+    ctx.fillText(`🐉 DRAGON D'OR : ${Math.ceil(dragon.timer/60)}s`, W/2, 59);
+  } else if (lloyd) {
+    ctx.fillStyle = 'rgba(10,10,25,.55)';
+    ctx.beginPath(); ctx.roundRect(W/2-110, 44, 220, 22, 11); ctx.fill();
+    const pulse = .6 + Math.sin(tps*.15)*.4;
+    ctx.fillStyle = `rgba(255,213,74,${pulse})`;
+    ctx.beginPath(); ctx.roundRect(W/2-106, 47, 212, 16, 8); ctx.fill();
+    ctx.fillStyle = '#1a1200';
+    ctx.font = '11px "Russo One", sans-serif';
+    ctx.fillText(`⚡ ÉLITE : ${Math.max(0,ennemisElite)} ENNEMIS`, W/2, 59);
+  } else {
+    const chiPct = chi / CHIMAX;
+    const chiPlein = chi >= CHIMAX;
+    ctx.fillStyle = 'rgba(10,10,25,.55)';
+    ctx.beginPath(); ctx.roundRect(W/2-110, 44, 220, 22, 11); ctx.fill();
+    if (chiPct > 0) {
+      const cg = ctx.createLinearGradient(W/2-106, 0, W/2+106, 0);
+      cg.addColorStop(0, '#3ad4c8'); cg.addColorStop(1, chiPlein ? '#ffd54a' : '#4bc3ff');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.roundRect(W/2-106, 47, 212*chiPct, 16, 8); ctx.fill();
+    }
+    ctx.fillStyle = chiPlein ? '#1a1200' : '#cfcfe8';
+    ctx.font = '11px "Russo One", sans-serif';
+    ctx.fillText(chiPlein ? '✨ CHI PLEIN — PASSERELLE !' : `✨ CHI ${Math.floor(chi)}/${CHIMAX}`, W/2, 59);
+  }
+
+  if (vagueAnnonce > 0 && !gameover && !victoire) {
+    ctx.globalAlpha = Math.min(1, vagueAnnonce/40);
+    ctx.font = '46px "Russo One", sans-serif';
+    ctx.fillStyle = vague === 4 ? '#ff5555' : '#ffd54a';
+    ctx.shadowColor = vague === 4 ? '#ff0000' : '#ff8c00'; ctx.shadowBlur = 25;
+    ctx.fillText(vague >= 5 ? '💀 BOSS 💀' : vague === 4 ? '☠️ ASSAUT FINAL ☠️' : `VAGUE ${vague}`, W/2, 190);
+    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  }
+  ctx.textAlign = 'left';
+
+  if (victoire) {
+    ctx.fillStyle = 'rgba(5,5,15,.75)'; ctx.fillRect(0,0,W,H);
+    ctx.textAlign = 'center';
+    ctx.font = '52px "Russo One", sans-serif';
+    const vg = ctx.createLinearGradient(0,220,0,280);
+    vg.addColorStop(0,'#ffd54a'); vg.addColorStop(1,'#3ad4c8');
+    ctx.fillStyle = vg;
+    ctx.shadowColor = '#ffd54a'; ctx.shadowBlur = 30;
+    ctx.fillText(`NIVEAU ${niveau} TERMINÉ !`, W/2, 250);
+    ctx.shadowBlur = 0;
+    ctx.font = '22px "Russo One", sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(`L'Overlord est vaincu !  Score : ${score}`, W/2, 300);
+    ctx.fillStyle = '#8888bb'; ctx.font = '16px "Russo One", sans-serif';
+    ctx.fillText(document.body.classList.contains('touch') ? 'Appuie sur 🌀 pour continuer' : 'Appuie sur [S] pour le niveau suivant', W/2, 345);
+    ctx.textAlign = 'left';
+  }
+
+  if (gameover) {
+    ctx.fillStyle = 'rgba(5,5,15,.8)'; ctx.fillRect(0,0,W,H);
+    ctx.textAlign = 'center';
+    ctx.font = '52px "Russo One", sans-serif';
+    const gg = ctx.createLinearGradient(0,220,0,280);
+    gg.addColorStop(0,'#ff6a00'); gg.addColorStop(1,'#d42a2a');
+    ctx.fillStyle = gg;
+    ctx.shadowColor = '#ff4400'; ctx.shadowBlur = 30;
+    ctx.fillText(raisonDefaite === 'tour' ? 'LA TOUR EST TOMBÉE...' : 'DÉFAITE...', W/2, 250);
+    ctx.shadowBlur = 0;
+    ctx.font = '22px "Russo One", sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(`Score : ${score}   —   Niveau : ${niveau}`, W/2, 300);
+    ctx.fillStyle = '#8888bb'; ctx.font = '16px "Russo One", sans-serif';
+    ctx.fillText(document.body.classList.contains('touch') ? 'Appuie sur 🌀 pour rejouer' : 'Appuie sur [S] pour rejouer', W/2, 345);
+    ctx.textAlign = 'left';
+  }
+}
+
+function boucle() { maj(); dessine(); requestAnimationFrame(boucle); }
+reset(); boucle();
+</script>
+</body>
+</html>
